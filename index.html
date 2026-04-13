@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI 英語發音教練</title>
+    <style>
+        :root { --primary: #4a90e2; --success: #2ecc71; --danger: #e74c3c; --bg: #f8f9fa; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: var(--bg); color: #333; line-height: 1.6; margin: 0; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.05); }
+        h1 { color: var(--primary); margin-bottom: 30px; }
+        
+        .setup-section { border-bottom: 2px solid #eee; padding-bottom: 20px; margin-bottom: 20px; }
+        .control-group { margin-bottom: 15px; text-align: left; }
+        label { display: block; font-weight: bold; margin-bottom: 5px; color: #555; }
+        
+        select, button { width: 100%; padding: 12px; font-size: 16px; border-radius: 8px; border: 1px solid #ddd; outline: none; }
+        button { background: var(--primary); color: white; border: none; font-weight: bold; transition: opacity 0.3s; cursor: pointer; margin-top: 10px; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        button.mic-btn { background: #34495e; }
+        button.mic-btn.recording { background: var(--danger); animation: pulse 1.5s infinite; }
+        
+        #sentence-display { font-size: 26px; font-weight: 500; margin: 30px 0; min-height: 60px; color: #2c3e50; }
+        .word { display: inline-block; margin: 0 4px; padding: 2px 4px; border-radius: 4px; }
+        .correct { color: var(--success); font-weight: bold; }
+        .wrong { color: var(--danger); text-decoration: underline; background: #fff5f5; }
+        
+        .status-bar { font-size: 14px; color: #888; margin-top: 10px; height: 20px; }
+        .nav-btns { display: flex; gap: 10px; margin-top: 20px; }
+        
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎧 AI 英語口說練習</h1>
+
+    <div class="setup-section">
+        <div class="control-group">
+            <label for="topic-select">請選擇練習主題：</label>
+            <select id="topic-select">
+                <option value="Daily Life">日常寒暄 (Daily Life)</option>
+                <option value="Shopping">旅遊購物 (Shopping)</option>
+                <option value="Restaurant">餐廳訂位 (Restaurant)</option>
+                <option value="Office Business">商務英文 (Business)</option>
+                <option value="Airport">機場通關 (Airport)</option>
+                <option value="Job Interview">面試英文 (Interview)</option>
+                <option value="Doctor">看醫生 (Doctor)</option>
+                <option value="Emotion">情緒表達 (Emotion)</option>
+                <option value="Technology">科技生活 (Technology)</option>
+                <option value="Introduction">自我介紹 (Introduction)</option>
+            </select>
+        </div>
+        <button id="btn-load" onclick="loadQuestions()">產生隨機題目 (Gemini)</button>
+    </div>
+
+    <div id="practice-area" style="display:none;">
+        <div style="display: flex; justify-content: space-between; font-weight: bold; color: #999;">
+            <span>題目 <span id="curr-idx-text">1</span> / 5</span>
+            <span id="diff-stars">⭐</span>
+        </div>
+        
+        <div id="sentence-display">載入中...</div>
+        
+        <div class="status-bar" id="status-text">準備就緒</div>
+
+        <button onclick="playTTS()">🔊 聽示範發音</button>
+        <button id="btn-mic" class="mic-btn" onclick="startASR()">🎤 點擊開始跟讀</button>
+        
+        <div class="nav-btns">
+            <button id="btn-next" style="display:none; background: #95a5a6;" onclick="nextQuestion()">下一題 ➔</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // const GAS_URL = "https://script.google.com/macros/s/AKfycbyWWyiO9BadlNtqTfpVua-1Tb0UKCbZF1Q2N_V7wo2LvEBiDOIqUZcDJe_TMH5lC9hb/exec"; 
+    
+    let questions = [];
+    let currentIndex = 0;
+    const recognition = new (window.SpeechRecognition || window.webkitSpeechRecognition)();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+
+    // 1. 從 GAS 獲取題目
+    async function loadQuestions() {
+        const topic = document.getElementById('topic-select').value;
+        const btnLoad = document.getElementById('btn-load');
+        
+        btnLoad.disabled = true;
+        btnLoad.innerText = "Gemini 出題中...";
+        document.getElementById('practice-area').style.display = 'none';
+
+        try {
+            const response = await fetch(`${GAS_URL}?topic=${encodeURIComponent(topic)}`);
+            questions = await response.json();
+            
+            if (questions.length > 0) {
+                currentIndex = 0;
+                showQuestion();
+                document.getElementById('practice-area').style.display = 'block';
+            }
+        } catch (error) {
+            alert("連線失敗，請檢查 GAS URL 或 API Key 是否正確。");
+            console.error(error);
+        } finally {
+            btnLoad.disabled = false;
+            btnLoad.innerText = "產生隨機題目 (Gemini)";
+        }
+    }
+
+    // 2. 顯示題目
+    function showQuestion() {
+        const display = document.getElementById('sentence-display');
+        const sentence = questions[currentIndex];
+        
+        // 將句子拆解為單字，方便後續標色
+        display.innerHTML = sentence.split(' ').map(word => 
+            `<span class="word">${word}</span>`
+        ).join('');
+        
+        document.getElementById('curr-idx-text').innerText = currentIndex + 1;
+        document.getElementById('diff-stars').innerText = "⭐".repeat(currentIndex + 1);
+        document.getElementById('status-text').innerText = "準備就緒";
+        document.getElementById('btn-next').style.display = 'none';
+    }
+
+    // 3. TTS 電腦發音
+    function playTTS() {
+        const text = questions[currentIndex];
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'en-US';
+        utterance.rate = 0.85; // 稍慢一點方便練習
+        window.speechSynthesis.speak(utterance);
+    }
+
+    // 4. ASR 錄音比對
+    function startASR() {
+        const btnMic = document.getElementById('btn-mic');
+        const statusText = document.getElementById('status-text');
+        
+        recognition.start();
+
+        recognition.onstart = () => {
+            btnMic.classList.add('recording');
+            btnMic.innerText = "🛑 正在聆聽，請說話...";
+            statusText.innerText = "聆聽中...";
+        };
+
+        recognition.onresult = (event) => {
+            const userSpeech = event.results[0][0].transcript.toLowerCase();
+            statusText.innerText = `你說的是: "${userSpeech}"`;
+            
+            // 處理標點符號的比對邏輯
+            const cleanUserWords = userSpeech.replace(/[.,!?;]/g, "").split(' ');
+            const wordSpans = document.querySelectorAll('.word');
+            
+            wordSpans.forEach(span => {
+                const cleanTargetWord = span.innerText.toLowerCase().replace(/[.,!?;]/g, "");
+                if (cleanUserWords.includes(cleanTargetWord)) {
+                    span.className = 'word correct';
+                } else {
+                    span.className = 'word wrong';
+                }
+            });
+
+            document.getElementById('btn-next').style.display = 'block';
+        };
+
+        recognition.onerror = () => {
+            statusText.innerText = "錄音出錯，請再試一次。";
+        };
+
+        recognition.onend = () => {
+            btnMic.classList.remove('recording');
+            btnMic.innerText = "🎤 點擊開始跟讀";
+        };
+    }
+
+    // 5. 下一題
+    function nextQuestion() {
+        if (currentIndex < questions.length - 1) {
+            currentIndex++;
+            showQuestion();
+        } else {
+            alert("太棒了！你已完成本單元的所有練習。");
+            document.getElementById('practice-area').style.display = 'none';
+        }
+    }
+</script>
+
+</body>
+</html>
